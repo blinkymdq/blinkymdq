@@ -26,7 +26,7 @@
 <!-- Tailwind precompilado (CSS estático, sin runtime de JavaScript) — mejora LCP y elimina el parpadeo/CLS. -->
 <link rel="stylesheet" href="/tw.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<link rel="stylesheet" href="../producto.css?v=202611281634">
+<link rel="stylesheet" href="../producto.css?v=202612020519">
 </head>
 <body>
 <a href="#contenido" class="sr-only sr-only-focusable">Saltar al contenido</a>
@@ -104,7 +104,7 @@
         <!-- Fila 2: filtros + badges -->
         <div style="border-top:1px solid rgba(255,255,255,0.08);">
             <!-- Desktop: categorías + marcas + badges -->
-            <div class="hidden md:flex max-w-7xl mx-auto px-6 items-center gap-1" style="height:46px;">
+            <div class="hidden md:flex max-w-7xl mx-auto px-6 items-center gap-1" style="height:46px;" role="navigation" aria-label="Categorías y marcas">
                 <div class="relative flex-shrink-0 nav-link">
                     <select id="selectCat" onchange="irAFiltrarHeader(this.value,'cat')" style="appearance:none;-webkit-appearance:none;height:36px;background:transparent;color:#fff;border:none;border-radius:9px;padding:0 2.25rem 0 2.5rem;font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:0.05em;outline:none;cursor:pointer;">
                         <option value="" style="color:#1e293b;">Categorías</option>
@@ -346,6 +346,6 @@
 </div>
 
 <script>window.__COD__="7313";</script>
-<script src="../producto.js?v=202611281634"></script>
+<script src="../producto.js?v=202612020519"></script>
 </body>
 </html>
