@@ -4270,7 +4270,7 @@ async function cargarVendedores() {
     vendEntregas = await eR.json();
     vendMovs = await mR.json();
     if (!vendProductos) {
-      vendProductos = await (await fetch(`${SUPA_URL}/rest/v1/productos?select=codigo,nombre,precio_publico,precio_mayorista,costo_usd,costo_final,imp_e,ganancia,ganancia_mayorista,moneda,stock,estado,foto&estado=neq.inactivo&order=nombre.asc`, {headers:hdrs})).json();
+      vendProductos = await (await fetch(`${SUPA_URL}/rest/v1/productos?select=codigo,nombre,precio_publico,precio_mayorista,costo_usd,costo_final,imp_e,ganancia,ganancia_mayorista,moneda,stock,estado,foto,variantes&estado=neq.inactivo&order=nombre.asc`, {headers:hdrs})).json();
     }
     // Cotización del dólar (para precios en vivo, misma fórmula que el editor de productos)
     try {
@@ -4378,11 +4378,12 @@ function renderModalVendedor(id) {
     const pend = pendItem(e);
     const precio = precioVend(e.codigo, v.rol);
     const img = fotoVend(e.codigo);
-    return `<div class="vmerc-card" data-buscar="${((e.producto||'')+' '+(e.codigo||'')).toLowerCase().replace(/"/g,'')}">
+    return `<div class="vmerc-card" data-buscar="${((e.producto||'')+' '+(e.variante||'')+' '+(e.codigo||'')).toLowerCase().replace(/"/g,'')}">
       ${e.codigo?`<a class="vmerc-img" href="${linkProductoCod(e.codigo, e.producto)}" target="_blank" rel="noopener" title="Ver en la web" style="cursor:pointer;">${img?`<img src="${img}" onerror="this.parentNode.style.opacity='0.25'">`:''}</a>`:`<div class="vmerc-img">${img?`<img src="${img}" onerror="this.parentNode.style.opacity='0.25'">`:''}</div>`}
       <div class="vmerc-body">
         ${e.codigo?`<a class="vmerc-nombre" href="${linkProductoCod(e.codigo, e.producto)}" target="_blank" rel="noopener" title="Ver en la web" style="cursor:pointer;text-decoration:none;color:inherit;">${e.producto}</a>`:`<div class="vmerc-nombre">${e.producto}</div>`}
         ${e.codigo?`<div class="vmerc-cod">Cód. ${e.codigo}</div>`:''}
+        ${e.variante?`<div class="vmerc-cod" style="color:var(--violet-light);font-weight:700;">🎨 ${esc(e.variante)}</div>`:''}
         <div class="vmerc-stats"><span>📦 ${e.entregado}</span><span style="color:var(--green);">✓ ${e.vendido}</span><span style="color:var(--yellow);">↩ ${e.devuelto}</span><span style="font-weight:900;color:${pend>0?'var(--violet-light)':'var(--text3)'};">Tiene ${pend}</span></div>
         <div class="vmerc-precio">$${precio.toLocaleString('es-AR')}</div>
         ${pend>0?`<div class="vmerc-actions"><label>Vender<input type="number" id="vc-${e.id}" min="0" max="${pend}" value="0"></label><label>Devolver<input type="number" id="dc-${e.id}" min="0" max="${pend}" value="0"></label></div>`:'<div class="vmerc-sin">Sin unidades pendientes</div>'}
@@ -4466,9 +4467,9 @@ function renderModalVendedor(id) {
 
     <div class="fc-section-title">Entregar mercadería</div>
     <div class="fc-form-row">
-      <input id="vend-ent-prod" type="text" list="vend-prod-list" placeholder="Producto...">
+      <input id="vend-ent-prod" type="text" list="vend-prod-list" placeholder="Producto..." oninput="vendOnProdInput()">
       <input id="vend-ent-cant" type="number" min="1" value="1" placeholder="Cant.">
-      <div></div>
+      <select id="vend-ent-var" style="display:none;background:var(--surface);border:1px solid var(--violet);border-radius:8px;color:var(--text);padding:0.5rem;font-size:0.82rem;"></select>
       <button class="fc-btn" onclick="agregarAEntrega('${id}')">+ Agregar</button>
     </div>
     <div id="entrega-carrito"></div>
@@ -4644,48 +4645,80 @@ window.addEventListener('beforeunload', function(e){
   if(hayEntregaSinGuardar()){ e.preventDefault(); e.returnValue = ''; return ''; }
 });
 
-async function agregarAEntrega(uid){
+function vendProdByInput(){
   const nombre = (document.getElementById('vend-ent-prod').value||'').trim();
+  return (vendProductos||[]).find(p=>p.nombre===nombre) || (vendProductos||[]).find(p=>sinAcentos(p.nombre)===sinAcentos(nombre));
+}
+// Al tipear/elegir un producto: si tiene variantes (colores), mostrar el selector
+function vendOnProdInput(){
+  const sel=document.getElementById('vend-ent-var'); if(!sel) return;
+  const prod=vendProdByInput();
+  const vs=(prod && Array.isArray(prod.variantes))?prod.variantes:[];
+  if(prod && vs.length){
+    sel.innerHTML='<option value="">Elegí color/variante…</option>'+vs.map(v=>`<option value="${esc(v.nombre)}">${esc(v.nombre)} (stock ${Number(v.stock||0)})</option>`).join('');
+    sel.style.display='';
+  } else { sel.style.display='none'; sel.innerHTML=''; }
+}
+
+async function agregarAEntrega(uid){
   const cant = parseInt(document.getElementById('vend-ent-cant').value)||0;
   if(cant<=0){ toast('Cantidad inválida','err'); return; }
-  const prod = (vendProductos||[]).find(p=>p.nombre===nombre) || (vendProductos||[]).find(p=>sinAcentos(p.nombre)===sinAcentos(nombre));
+  const prod = vendProdByInput();
   if(!prod){ toast('Elegí un producto del catálogo','err'); return; }
-  const afuera = (vendEntregas||[]).filter(e=>e.codigo===prod.codigo).reduce((s,e)=>s+Math.max(0,pendItem(e)),0);
-  const enCarrito = entregaCarrito.filter(c=>c.codigo===prod.codigo).reduce((s,c)=>s+c.cant,0);
-  let disponible = Number(prod.stock||0) - afuera - enCarrito;
+  const vs=(prod && Array.isArray(prod.variantes))?prod.variantes:[];
+  let variante=null;
+  if(vs.length){
+    variante=((document.getElementById('vend-ent-var')||{}).value||'').trim();
+    if(!variante){ toast('Elegí el color/variante','err'); return; }
+  }
+  const vObj = vs.length ? vs.find(x=>x.nombre===variante) : null;
+  const mismo = (c)=> c.codigo===prod.codigo && (c.variante||'')===(variante||'');
+  const afuera = (vendEntregas||[]).filter(mismo).reduce((s,e)=>s+Math.max(0,pendItem(e)),0);
+  const enCarrito = entregaCarrito.filter(mismo).reduce((s,c)=>s+c.cant,0);
+  let baseStock = vObj ? Number(vObj.stock||0) : Number(prod.stock||0);
+  let disponible = baseStock - afuera - enCarrito;
   if(cant > disponible){
+    const etiqueta = variante ? `${prod.nombre} (${variante})` : prod.nombre;
     const faltan = cant - disponible;
-    const sug = prompt(`"${prod.nombre}" no tiene stock suficiente.\nDisponible: ${Math.max(0,disponible)} (stock ${prod.stock||0}, afuera ${afuera}${enCarrito?`, en lista ${enCarrito}`:''}).\n\n¿Cuántas unidades querés SUMARLE al stock del producto? (las que tenés físicamente)`, String(faltan));
+    const sug = prompt(`"${etiqueta}" no tiene stock suficiente.\nDisponible: ${Math.max(0,disponible)} (stock ${baseStock}, afuera ${afuera}${enCarrito?`, en lista ${enCarrito}`:''}).\n\n¿Cuántas unidades querés SUMARLE al stock? (las que tenés físicamente)`, String(faltan));
     if(sug === null) return;
     const suma = parseInt(sug)||0;
     if(suma <= 0){ toast('Cantidad inválida','err'); return; }
-    const nuevoStock = Number(prod.stock||0) + suma;
     try {
-      const r = await fetch(`${SUPA_URL}/rest/v1/productos?codigo=eq.${encodeURIComponent(prod.codigo)}`, {method:'PATCH', headers:hdrs, body:JSON.stringify({stock:nuevoStock})});
-      if(!r.ok) throw new Error('patch');
-      prod.stock = nuevoStock;
-      toast(`Stock de "${prod.nombre}" → ${nuevoStock} ✓`,'ok');
-      disponible = nuevoStock - afuera - enCarrito;
+      if(vObj){
+        const nuevas = _coIncVariante(prod.variantes, variante, suma);
+        const r = await fetch(`${SUPA_URL}/rest/v1/productos?codigo=eq.${encodeURIComponent(prod.codigo)}`, {method:'PATCH', headers:hdrs, body:JSON.stringify({ variantes:nuevas })});
+        if(!r.ok) throw new Error('patch');
+        prod.variantes = nuevas; const nv=nuevas.find(x=>x.nombre===variante); baseStock = Number((nv&&nv.stock)||0);
+      } else {
+        const nuevoStock = Number(prod.stock||0) + suma;
+        const r = await fetch(`${SUPA_URL}/rest/v1/productos?codigo=eq.${encodeURIComponent(prod.codigo)}`, {method:'PATCH', headers:hdrs, body:JSON.stringify({stock:nuevoStock})});
+        if(!r.ok) throw new Error('patch');
+        prod.stock = nuevoStock; baseStock = nuevoStock;
+      }
+      toast(`Stock de "${etiqueta}" actualizado ✓`,'ok');
+      disponible = baseStock - afuera - enCarrito;
     } catch(e){ toast('No se pudo actualizar el stock','err'); return; }
     if(cant > disponible){ toast(`Aún no alcanza (disponible ${Math.max(0,disponible)})`,'err'); return; }
   }
-  const ex = entregaCarrito.find(c=>c.codigo===prod.codigo);
-  if(ex) ex.cant += cant; else entregaCarrito.push({codigo:prod.codigo, nombre:prod.nombre, cant});
+  const ex = entregaCarrito.find(mismo);
+  if(ex) ex.cant += cant; else entregaCarrito.push({codigo:prod.codigo, nombre:prod.nombre, variante:variante||null, cant});
   document.getElementById('vend-ent-prod').value='';
   document.getElementById('vend-ent-cant').value='1';
+  const _sv=document.getElementById('vend-ent-var'); if(_sv){ _sv.style.display='none'; _sv.innerHTML=''; }
   document.getElementById('vend-ent-prod').focus();
   renderEntregaCarrito(uid);
 }
 
-function quitarDeEntrega(codigo, uid){
-  entregaCarrito = entregaCarrito.filter(c=>c.codigo!==codigo);
+function quitarDeEntrega(idx, uid){
+  entregaCarrito.splice(Number(idx),1);
   renderEntregaCarrito(uid);
 }
 
 function renderEntregaCarrito(uid){
   const box = document.getElementById('entrega-carrito'); if(!box) return;
   if(!entregaCarrito.length){ box.innerHTML=''; return; }
-  const filas = entregaCarrito.map(c=>`<div class="pago-item"><span style="min-width:0;">${c.nombre}${c.codigo?` <span style="color:var(--text3);font-size:0.7rem;">(${c.codigo})</span>`:''}</span><span class="pago-monto">${c.cant} u.</span><span><button class="fc-btn" style="background:var(--red);color:#fff;padding:1px 8px;" onclick="quitarDeEntrega('${c.codigo}','${uid}')">✕</button></span></div>`).join('');
+  const filas = entregaCarrito.map((c,idx)=>`<div class="pago-item"><span style="min-width:0;">${esc(c.nombre)}${c.variante?` <span style="color:var(--violet-light);font-weight:700;">· 🎨 ${esc(c.variante)}</span>`:''}${c.codigo?` <span style="color:var(--text3);font-size:0.7rem;">(${c.codigo})</span>`:''}</span><span class="pago-monto">${c.cant} u.</span><span><button class="fc-btn" style="background:var(--red);color:#fff;padding:1px 8px;" onclick="quitarDeEntrega(${idx},'${uid}')">✕</button></span></div>`).join('');
   const totalU = entregaCarrito.reduce((s,c)=>s+c.cant,0);
   box.innerHTML = `<div style="font-size:0.72rem;color:var(--violet-light);font-weight:700;margin:0.5rem 0 0.2rem;">A entregar (${totalU} u.)</div>
     <div class="pagos-list">${filas}</div>
@@ -4704,23 +4737,30 @@ async function confirmarEntrega(uid, btn){
   if(btn){ btn.dataset.procesando='1'; btn.disabled = true; btn._orig = btn.innerHTML; btn.innerHTML = '<span class="bk-spinner"></span>Entregando...'; }
   const _restaurarBtn = () => { if(btn){ btn.dataset.procesando=''; if(btn._orig){ btn.disabled = false; btn.innerHTML = btn._orig; } } };
   try {
-    // Re-chequeo de disponibilidad con stock fresco
+    // Re-chequeo de disponibilidad con stock fresco (por variante si corresponde)
     for(const c of entregaCarrito){
       let stockActual = 0;
-      try { const sr=await fetch(`${SUPA_URL}/rest/v1/productos?codigo=eq.${encodeURIComponent(c.codigo)}&select=stock`,{headers:hdrs}); const sj=await sr.json(); if(sj&&sj[0]) stockActual=Number(sj[0].stock||0); } catch(_){}
-      const afuera=(vendEntregas||[]).filter(e=>e.codigo===c.codigo).reduce((s,e)=>s+Math.max(0,pendItem(e)),0);
-      if(c.cant > (stockActual-afuera)){ toast(`"${c.nombre}": sin stock (disp ${Math.max(0,stockActual-afuera)})`,'err'); _restaurarBtn(); return; }
+      try {
+        const sr=await fetch(`${SUPA_URL}/rest/v1/productos?codigo=eq.${encodeURIComponent(c.codigo)}&select=stock,variantes`,{headers:hdrs});
+        const sj=await sr.json();
+        if(sj&&sj[0]){
+          if(c.variante && Array.isArray(sj[0].variantes)){ const vv=sj[0].variantes.find(x=>x.nombre===c.variante); stockActual=Number((vv&&vv.stock)||0); }
+          else stockActual=Number(sj[0].stock||0);
+        }
+      } catch(_){}
+      const afuera=(vendEntregas||[]).filter(e=>e.codigo===c.codigo && (e.variante||'')===(c.variante||'')).reduce((s,e)=>s+Math.max(0,pendItem(e)),0);
+      if(c.cant > (stockActual-afuera)){ toast(`"${c.nombre}${c.variante?` (${c.variante})`:''}": sin stock (disp ${Math.max(0,stockActual-afuera)})`,'err'); _restaurarBtn(); return; }
     }
     for(const c of entregaCarrito){
-      const existente = vendEntregas.find(e=>e.usuario_id===uid && e.codigo===c.codigo);
+      const existente = vendEntregas.find(e=>e.usuario_id===uid && e.codigo===c.codigo && (e.variante||'')===(c.variante||''));
       if(existente) await fetch(`${SUPA_URL}/rest/v1/entregas_vendedor?id=eq.${existente.id}`,{method:'PATCH',headers:hdrs,body:JSON.stringify({entregado:Number(existente.entregado||0)+c.cant})});
-      else await fetch(`${SUPA_URL}/rest/v1/entregas_vendedor`,{method:'POST',headers:hdrs,body:JSON.stringify({usuario_id:uid,codigo:c.codigo,producto:c.nombre,entregado:c.cant})});
+      else await fetch(`${SUPA_URL}/rest/v1/entregas_vendedor`,{method:'POST',headers:hdrs,body:JSON.stringify({usuario_id:uid,codigo:c.codigo,producto:c.nombre,variante:c.variante||null,entregado:c.cant})});
     }
-    await logMov(entregaCarrito.map(c=>({usuario_id:uid, codigo:c.codigo, producto:c.nombre, tipo:'entrega', cantidad:c.cant})));
+    await logMov(entregaCarrito.map(c=>({usuario_id:uid, codigo:c.codigo, producto:c.nombre+(c.variante?(' · '+c.variante):''), tipo:'entrega', cantidad:c.cant})));
     // Comprobante de entrega (remito) guardado
     let _compEnt=null;
     try{
-      const _its = entregaCarrito.map(c=>({codigo:c.codigo, producto:c.nombre, cantidad:c.cant}));
+      const _its = entregaCarrito.map(c=>({codigo:c.codigo, producto:c.nombre+(c.variante?(' · '+c.variante):''), cantidad:c.cant}));
       const _tot = _its.reduce((s,i)=>s+Number(i.cantidad||0),0);
       const _r = await fetch(`${SUPA_URL}/rest/v1/entregas_comprobantes`,{method:'POST',headers:hdrs,body:JSON.stringify({usuario_id:uid, vendedor_nombre:v.nombre, items:_its, total_unidades:_tot})});
       _compEnt = (await _r.json())[0];
@@ -4730,7 +4770,7 @@ async function confirmarEntrega(uid, btn){
       try {
         const r = await fetch(`${SUPA_URL}/functions/v1/notificar-entrega`,{
           method:'POST', headers:hdrs,
-          body:JSON.stringify({ vendedor:{nombre:v.nombre,email:v.email,numero_usuario:v.numero_usuario}, items: entregaCarrito.map(c=>({producto:c.nombre,codigo:c.codigo,cantidad:c.cant})) })
+          body:JSON.stringify({ vendedor:{nombre:v.nombre,email:v.email,numero_usuario:v.numero_usuario}, items: entregaCarrito.map(c=>({producto:c.nombre+(c.variante?(' · '+c.variante):''),codigo:c.codigo,cantidad:c.cant})) })
         });
         const jr = await r.json().catch(()=>({}));
         avisoMail = (jr && jr.ok) ? ' — mail enviado al vendedor' : ' — (no se pudo enviar el mail)';
@@ -4770,16 +4810,26 @@ async function registrarVentaVendedor(id, btn) {
     })});
     const pd = await pR.json(); const numero = pd[0] && pd[0].numero_pedido;
     if(!numero) throw new Error('sin pedido');
-    await fetch(`${SUPA_URL}/rest/v1/pedido_items`,{method:'POST',headers:hdrs,body:JSON.stringify(items.map(it=>({numero_pedido:numero, codigo:it.e.codigo, producto:it.e.producto, cantidad:it.n, precio_unitario:it.precio})))});
+    await fetch(`${SUPA_URL}/rest/v1/pedido_items`,{method:'POST',headers:hdrs,body:JSON.stringify(items.map(it=>({numero_pedido:numero, codigo:it.e.codigo, producto:it.e.producto+(it.e.variante?(' · '+it.e.variante):''), variante:it.e.variante||null, cantidad:it.n, precio_unitario:it.precio})))});
     for(const it of items){
       if(it.e.codigo){
-        const prR = await fetch(`${SUPA_URL}/rest/v1/productos?codigo=eq.${encodeURIComponent(it.e.codigo)}&select=stock`,{headers:hdrs});
-        const prs = await prR.json();
-        if(prs[0]){ const nuevo = Math.max(0, Number(prs[0].stock||0)-it.n); await fetch(`${SUPA_URL}/rest/v1/productos?codigo=eq.${encodeURIComponent(it.e.codigo)}`,{method:'PATCH',headers:hdrs,body:JSON.stringify({stock:nuevo})}); }
+        if(it.e.variante){
+          // Descontar del stock de la variante (color); el trigger recalcula el general
+          const prR = await fetch(`${SUPA_URL}/rest/v1/productos?codigo=eq.${encodeURIComponent(it.e.codigo)}&select=variantes`,{headers:hdrs});
+          const prs = await prR.json();
+          if(prs[0] && Array.isArray(prs[0].variantes)){
+            const nuevas = _coIncVariante(prs[0].variantes, it.e.variante, -it.n).map(x=>Object.assign({},x,{stock:Math.max(0,Number(x.stock||0))}));
+            await fetch(`${SUPA_URL}/rest/v1/productos?codigo=eq.${encodeURIComponent(it.e.codigo)}`,{method:'PATCH',headers:hdrs,body:JSON.stringify({variantes:nuevas})});
+          }
+        } else {
+          const prR = await fetch(`${SUPA_URL}/rest/v1/productos?codigo=eq.${encodeURIComponent(it.e.codigo)}&select=stock`,{headers:hdrs});
+          const prs = await prR.json();
+          if(prs[0]){ const nuevo = Math.max(0, Number(prs[0].stock||0)-it.n); await fetch(`${SUPA_URL}/rest/v1/productos?codigo=eq.${encodeURIComponent(it.e.codigo)}`,{method:'PATCH',headers:hdrs,body:JSON.stringify({stock:nuevo})}); }
+        }
       }
       await fetch(`${SUPA_URL}/rest/v1/entregas_vendedor?id=eq.${it.e.id}`,{method:'PATCH',headers:hdrs,body:JSON.stringify({vendido:Number(it.e.vendido||0)+it.n})});
     }
-    await logMov(items.map(it=>({usuario_id:id, codigo:it.e.codigo, producto:it.e.producto, tipo:'venta', cantidad:it.n, precio_unit:it.precio, numero_pedido:numero})));
+    await logMov(items.map(it=>({usuario_id:id, codigo:it.e.codigo, producto:it.e.producto+(it.e.variante?(' · '+it.e.variante):''), tipo:'venta', cantidad:it.n, precio_unit:it.precio, numero_pedido:numero})));
     toast(`Venta registrada — pedido ${numero} (a deber) ✓`,'ok');
     await cargarVendedores();
     if(typeof cargarPedidos==='function') cargarPedidos();
@@ -4839,12 +4889,12 @@ async function registrarDevolucionVendedor(id, btn){
     for(const it of items){
       await fetch(`${SUPA_URL}/rest/v1/entregas_vendedor?id=eq.${it.e.id}`,{method:'PATCH',headers:hdrs,body:JSON.stringify({devuelto:Number(it.e.devuelto||0)+it.n})});
     }
-    await logMov(items.map(it=>({usuario_id:id, codigo:it.e.codigo, producto:it.e.producto, tipo:'devolucion', cantidad:it.n})));
+    await logMov(items.map(it=>({usuario_id:id, codigo:it.e.codigo, producto:it.e.producto+(it.e.variante?(' · '+it.e.variante):''), tipo:'devolucion', cantidad:it.n})));
 
     // Comprobante de devolución guardado
     let _compDev=null;
     try{
-      const _its = items.map(it=>({codigo:it.e.codigo, producto:it.e.producto, cantidad:it.n}));
+      const _its = items.map(it=>({codigo:it.e.codigo, producto:it.e.producto+(it.e.variante?(' · '+it.e.variante):''), cantidad:it.n}));
       const _tot = _its.reduce((s,i)=>s+Number(i.cantidad||0),0);
       const _r = await fetch(`${SUPA_URL}/rest/v1/devoluciones_comprobantes`,{method:'POST',headers:hdrs,body:JSON.stringify({usuario_id:id, vendedor_nombre:v.nombre, items:_its, total_unidades:_tot})});
       _compDev = (await _r.json())[0];
@@ -4861,7 +4911,7 @@ async function registrarDevolucionVendedor(id, btn){
           method:'POST', headers:hdrs,
           body:JSON.stringify({
             vendedor:{ nombre:v.nombre, email:v.email, numero_usuario:v.numero_usuario },
-            items: items.map(it=>({ producto:it.e.producto, codigo:it.e.codigo, cantidad:it.n }))
+            items: items.map(it=>({ producto:it.e.producto+(it.e.variante?(' · '+it.e.variante):''), codigo:it.e.codigo, cantidad:it.n }))
           })
         });
         const jr = await r.json().catch(()=>({}));
