@@ -361,49 +361,15 @@ def main():
                       f'<meta property="og:image" content="{esc(first_img)}">'
                       f'<meta property="og:url" content="{canonical}">'
                       f'<meta name="twitter:card" content="summary_large_image">')
-        chips = ''.join(
-            f'<a href="/marca/{slug(mk)}/" style="display:inline-block;margin:3px 4px 3px 0;padding:5px 12px;'
-            f'border-radius:999px;background:#f3e8ff;color:#6d28d9;font-size:12px;font-weight:700;text-decoration:none;">'
-            f'{esc(mk)}</a>' for mk in marcas_ord)
-        intro = (
-            '<section id="intro-arabes" style="margin:16px 16px 0;padding:18px 20px;background:#fff;'
-            'border:1px solid #f1f5f9;border-radius:16px;">'
-            '<h1 style="font-size:22px;font-weight:900;color:#0f172a;margin:0 0 8px;line-height:1.2;">'
-            'Perfumes árabes originales en Mar del Plata</h1>'
-            '<p style="font-size:14px;color:#475569;margin:0 0 10px;line-height:1.55;">'
-            f'En Blinky MDQ tenés perfumes árabes originales de {esc(lista_marcas)}: fragancias intensas, '
-            'de larga duración y a un precio mucho más accesible que las marcas de diseñador. '
-            'Hacemos envíos a todo el país y podés retirar en Mar del Plata.</p>'
-            f'<div>{chips}</div></section>')
-        filas = ''.join(
-            f'<li style="padding:3px 0;"><a href="/p/{it["fname"]}" style="color:#334155;text-decoration:none;">'
-            f'{esc(it["nombre"])}</a>'
-            + (f' <span style="color:#7c3aed;font-weight:700;">{it["precio"]}</span>' if it['instock'] and it['precio']
-               else ' <span style="color:#94a3b8;">(sin stock)</span>')
-            + '</li>'
-            for it in sorted(items, key=lambda x: (not x['instock'], x['marca'], x['nombre'])))
-        faq = (
-            '<h2 style="font-size:17px;font-weight:900;color:#0f172a;margin:22px 0 8px;">Preguntas frecuentes</h2>'
-            '<h3 style="font-size:14px;font-weight:800;color:#1e293b;margin:10px 0 2px;">¿Los perfumes árabes son originales?</h3>'
-            '<p style="margin:0;">Sí. Todos los perfumes que vendemos son originales de cada marca.</p>'
-            '<h3 style="font-size:14px;font-weight:800;color:#1e293b;margin:10px 0 2px;">¿Hacen envíos?</h3>'
-            '<p style="margin:0;">Sí, enviamos a todo el país. Si estás en Mar del Plata, también podés retirar en Punto Blinky.</p>'
-            '<h3 style="font-size:14px;font-weight:800;color:#1e293b;margin:10px 0 2px;">¿Qué marcas de perfumes árabes tienen?</h3>'
-            f'<p style="margin:0;">Trabajamos {esc(lista_marcas)}. Hoy tenemos {len(con_stock)} perfumes árabes con stock.</p>')
-        catalogo = (
-            '<section id="catalogo-arabes" style="margin:0 16px 24px;padding:18px 20px;background:#fff;'
-            'border:1px solid #f1f5f9;border-radius:16px;font-size:13px;color:#475569;line-height:1.5;">'
-            '<h2 style="font-size:17px;font-weight:900;color:#0f172a;margin:0 0 8px;">Todos nuestros perfumes árabes</h2>'
-            f'<ul style="list-style:none;margin:0;padding:0;columns:2 260px;column-gap:24px;">{filas}</ul>'
-            f'{faq}</section>')
+        # El texto visible se saco a pedido: queda solo el h1 (oculto a la vista, como en el index)
+        intro = '<h1 class="sr-only">Perfumes árabes originales en Mar del Plata</h1>'
         page = idx_html
         page = re.sub(r'\s*<link rel="canonical"[^>]*>', '', page)
         page = page.replace('<meta charset="UTF-8">', '<meta charset="UTF-8">\n' + inject, 1)
         page = re.sub(r'<title>.*?</title>',
                       lambda m: f'<title>{esc(titulo)}</title>{head_extra}', page, count=1, flags=re.S)
-        # el h1 oculto del index se reemplaza por el texto visible de esta pagina
+        # el h1 oculto del index se reemplaza por el de esta pagina
         page = re.sub(r'<h1 class="sr-only">.*?</h1>', lambda m: intro, page, count=1, flags=re.S)
-        page = page.replace('</main>', catalogo + '\n    </main>', 1)
         outdir = os.path.join(ROOT, 'perfumes-arabes')
         if os.path.isdir(outdir):
             shutil.rmtree(outdir)
