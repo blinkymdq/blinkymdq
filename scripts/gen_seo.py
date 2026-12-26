@@ -14,6 +14,10 @@ import re, json, os, sys, shutil, unicodedata, urllib.request, html, time
 SITE   = 'https://blinkymdq.com'
 SUPA   = 'https://fcaytkwcypktvrmerexp.supabase.co'
 ANON   = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZjYXl0a3djeXBrdHZybWVyZXhwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE4MDU1OTYsImV4cCI6MjA5NzM4MTU5Nn0.7GiUl0o_B3dAnpE2x98sBqtC0eY9HoM6p67fOBghoJY'
+# Marcas que se muestran en /perfumes-arabes/ (en minuscula, como figuran en Supabase).
+# Para sumar o sacar una marca, editar esta lista.
+MARCAS_ARABES = ['lattafa', 'maison alhambra', 'armaf', 'afnan', 'al haramain',
+                 'al wataniah', 'asdaaf', 'rasasi']
 ROOT   = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # raiz del repo
 TEMPLATE = os.path.join(ROOT, 'producto.html')
 
@@ -182,7 +186,7 @@ def main():
           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
           f'  <url><loc>{SITE}/</loc><priority>1.0</priority></url>',
           f'  <url><loc>{SITE}/quienes-somos.html</loc><changefreq>monthly</changefreq></url>']
-    seen = set(); count = 0
+    seen = set(); count = 0; arabes = []
     for p in prods:
         if (p.get('estado') or '').lower() == 'inactivo': continue
         if (p.get('nombre') or '').strip().upper() in ('PRUEBA', 'TEST'): continue
@@ -244,7 +248,9 @@ def main():
         count += 1
 
         # acumular para las paginas de categoria / marca
-        _it = {'nombre': nombre, 'precio': precio, 'img': img, 'fname': fname, 'instock': instock}
+        _it = {'nombre': nombre, 'precio': precio, 'img': img, 'fname': fname, 'instock': instock, 'marca': marca.strip()}
+        if marca.strip().lower() in MARCAS_ARABES and (p.get('categoria') or '').strip().lower() == 'perfumes':
+            arabes.append(_it)
         _cat = (p.get('categoria') or '').strip()
         if _cat:
             cats.setdefault(slug(_cat), {'name': _cat, 'items': []})['items'].append(_it)
@@ -324,7 +330,91 @@ def main():
         open(os.path.join(outdir, 'index.html'), 'w', encoding='utf-8').write(page)
         return canonical
 
+    def build_perfumes_arabes(items):
+        # Pagina /perfumes-arabes/: clon del index filtrado (categoria perfumes + marcas
+        # arabes) con un texto fijo visible para Google y la lista de productos en HTML.
+        canonical = f"{SITE}/perfumes-arabes/"
+        titulo = "Perfumes Árabes Originales en Mar del Plata | Blinky MDQ"
+        con_stock = [it for it in items if it['instock']]
+        marcas_pres = {}
+        for it in items:
+            mk = it['marca'].title() if it['marca'].isupper() else it['marca']   # AFNAN -> Afnan
+            marcas_pres.setdefault(mk, 0); marcas_pres[mk] += 1
+        marcas_ord = sorted(marcas_pres, key=lambda k: -marcas_pres[k])
+        lista_marcas = ', '.join(marcas_ord[:-1]) + (' y ' + marcas_ord[-1] if len(marcas_ord) > 1 else (marcas_ord[0] if marcas_ord else ''))
+        desc = (f"Perfumes árabes originales en Mar del Plata: {', '.join(marcas_ord[:4])} y más. "
+                f"Envíos a todo el país y retiro en Punto Blinky.")
+        desc = _cortar(desc, 158)
+        first_img = next((it['img'] for it in con_stock if it['img']), f"{SITE}/blinkysinfondo.png")
+        inject = ('<base href="/">\n<script>window.__CAT__="perfumes";'
+                  'window.__MARCAS__=' + json.dumps(MARCAS_ARABES) + ';'
+                  'window.__TITULO_GRUPO__="Perfumes árabes";'
+                  '(function(){var g=URLSearchParams.prototype.get;'
+                  'URLSearchParams.prototype.get=function(k){var v=g.call(this,k);'
+                  'if((v==null||v==="")&&k==="cat")return window.__CAT__;return v;};'
+                  'history.replaceState=function(){};history.pushState=function(){};})();</script>')
+        head_extra = (f'<link rel="canonical" href="{canonical}">'
+                      f'<meta name="description" content="{esc(desc)}">'
+                      f'<meta property="og:type" content="website">'
+                      f'<meta property="og:title" content="{esc(titulo)}">'
+                      f'<meta property="og:description" content="{esc(desc)}">'
+                      f'<meta property="og:image" content="{esc(first_img)}">'
+                      f'<meta property="og:url" content="{canonical}">'
+                      f'<meta name="twitter:card" content="summary_large_image">')
+        chips = ''.join(
+            f'<a href="/marca/{slug(mk)}/" style="display:inline-block;margin:3px 4px 3px 0;padding:5px 12px;'
+            f'border-radius:999px;background:#f3e8ff;color:#6d28d9;font-size:12px;font-weight:700;text-decoration:none;">'
+            f'{esc(mk)}</a>' for mk in marcas_ord)
+        intro = (
+            '<section id="intro-arabes" style="margin:16px 16px 0;padding:18px 20px;background:#fff;'
+            'border:1px solid #f1f5f9;border-radius:16px;">'
+            '<h1 style="font-size:22px;font-weight:900;color:#0f172a;margin:0 0 8px;line-height:1.2;">'
+            'Perfumes árabes originales en Mar del Plata</h1>'
+            '<p style="font-size:14px;color:#475569;margin:0 0 10px;line-height:1.55;">'
+            f'En Blinky MDQ tenés perfumes árabes originales de {esc(lista_marcas)}: fragancias intensas, '
+            'de larga duración y a un precio mucho más accesible que las marcas de diseñador. '
+            'Hacemos envíos a todo el país y podés retirar en Mar del Plata.</p>'
+            f'<div>{chips}</div></section>')
+        filas = ''.join(
+            f'<li style="padding:3px 0;"><a href="/p/{it["fname"]}" style="color:#334155;text-decoration:none;">'
+            f'{esc(it["nombre"])}</a>'
+            + (f' <span style="color:#7c3aed;font-weight:700;">{it["precio"]}</span>' if it['instock'] and it['precio']
+               else ' <span style="color:#94a3b8;">(sin stock)</span>')
+            + '</li>'
+            for it in sorted(items, key=lambda x: (not x['instock'], x['marca'], x['nombre'])))
+        faq = (
+            '<h2 style="font-size:17px;font-weight:900;color:#0f172a;margin:22px 0 8px;">Preguntas frecuentes</h2>'
+            '<h3 style="font-size:14px;font-weight:800;color:#1e293b;margin:10px 0 2px;">¿Los perfumes árabes son originales?</h3>'
+            '<p style="margin:0;">Sí. Todos los perfumes que vendemos son originales de cada marca.</p>'
+            '<h3 style="font-size:14px;font-weight:800;color:#1e293b;margin:10px 0 2px;">¿Hacen envíos?</h3>'
+            '<p style="margin:0;">Sí, enviamos a todo el país. Si estás en Mar del Plata, también podés retirar en Punto Blinky.</p>'
+            '<h3 style="font-size:14px;font-weight:800;color:#1e293b;margin:10px 0 2px;">¿Qué marcas de perfumes árabes tienen?</h3>'
+            f'<p style="margin:0;">Trabajamos {esc(lista_marcas)}. Hoy tenemos {len(con_stock)} perfumes árabes con stock.</p>')
+        catalogo = (
+            '<section id="catalogo-arabes" style="margin:0 16px 24px;padding:18px 20px;background:#fff;'
+            'border:1px solid #f1f5f9;border-radius:16px;font-size:13px;color:#475569;line-height:1.5;">'
+            '<h2 style="font-size:17px;font-weight:900;color:#0f172a;margin:0 0 8px;">Todos nuestros perfumes árabes</h2>'
+            f'<ul style="list-style:none;margin:0;padding:0;columns:2 260px;column-gap:24px;">{filas}</ul>'
+            f'{faq}</section>')
+        page = idx_html
+        page = re.sub(r'\s*<link rel="canonical"[^>]*>', '', page)
+        page = page.replace('<meta charset="UTF-8">', '<meta charset="UTF-8">\n' + inject, 1)
+        page = re.sub(r'<title>.*?</title>',
+                      lambda m: f'<title>{esc(titulo)}</title>{head_extra}', page, count=1, flags=re.S)
+        # el h1 oculto del index se reemplaza por el texto visible de esta pagina
+        page = re.sub(r'<h1 class="sr-only">.*?</h1>', lambda m: intro, page, count=1, flags=re.S)
+        page = page.replace('</main>', catalogo + '\n    </main>', 1)
+        outdir = os.path.join(ROOT, 'perfumes-arabes')
+        if os.path.isdir(outdir):
+            shutil.rmtree(outdir)
+        os.makedirs(outdir, exist_ok=True)
+        open(os.path.join(outdir, 'index.html'), 'w', encoding='utf-8').write(page)
+        return canonical
+
     if idx_html:
+        if arabes:
+            loc = build_perfumes_arabes(arabes)
+            sm.append(f'  <url><loc>{loc}</loc><changefreq>daily</changefreq><priority>0.9</priority></url>')
         for sg, info in sorted(cats.items()):
             loc = build_index_clone('categoria', sg, info['name'], info['items'])
             sm.append(f'  <url><loc>{loc}</loc><changefreq>weekly</changefreq></url>')
