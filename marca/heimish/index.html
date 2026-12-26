@@ -1791,7 +1791,7 @@
                 if (window._ordenValor) { window._ordenValor=''; var _f=document.getElementById('ordenValorFlecha'); if(_f)_f.textContent='↕'; var _b=document.getElementById('btnOrdenValor'); if(_b){_b.classList.add('text-slate-500');_b.classList.remove('text-violet-600','border-violet-200');} }
             } else {
                 var tit = document.getElementById('barraGeneroTitulo');
-                if (tit) tit.textContent = c.charAt(0).toUpperCase() + c.slice(1);
+                if (tit) tit.textContent = window.__TITULO_GRUPO__ || (c.charAt(0).toUpperCase() + c.slice(1));
                 // marca activa la pestaña "Todos" si no hay ninguna
                 if (!document.querySelector('#barraGenero .gen-tab.active')) {
                     var t0 = document.querySelector('#barraGenero .gen-tab[data-gen=""]'); if (t0) t0.classList.add('active');
@@ -1810,8 +1810,9 @@
                 const matchTexto   = !val || val.split(/\s+/).every(w => nombreLimpio.includes(w) || codigoLimpio.includes(w));
                 const matchCat     = !c || p.cat   === c.toLowerCase();
                 const matchMarca   = !m || p.marca  === m.toLowerCase();
+                const matchGrupo   = !window.__MARCAS__ || window.__MARCAS__.includes(p.marca);
                 const matchGenero  = !g || p.gen   === g;
-                return matchTexto && matchCat && matchMarca && matchGenero;
+                return matchTexto && matchCat && matchMarca && matchGrupo && matchGenero;
             });
 
             if (catConGenero && window._ordenValor) {
