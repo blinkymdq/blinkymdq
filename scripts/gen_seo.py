@@ -45,6 +45,62 @@ def fmt_precio(v):
     try: return '$' + format(int(round(float(v))), ',d').replace(',', '.')
     except Exception: return ''
 
+def _cortar(s, n):
+    # Corta en el ultimo espacio antes de n caracteres (sin dejar palabras partidas)
+    s = s.strip()
+    if len(s) <= n: return s
+    s = s[:n].rsplit(' ', 1)[0].rstrip(' ,.;:-|')
+    return s
+
+def nombre_seo(nombre):
+    # Nombre para titulos: saca prefijos de categoria que nadie busca ("Cosmético ...")
+    # y los guiones sueltos ("Afnan 9 PM - Night Out" -> "Afnan 9 PM Night Out")
+    n = re.sub(r'\s+', ' ', str(nombre or '')).strip()
+    n = re.sub(r'(?i)^cosm[eé]tico\s+', '', n)
+    n = re.sub(r'\s+[-–]\s+', ' ', n)
+    return n or str(nombre or '')
+
+def es_alternativo(nombre, desc=''):
+    # Productos "tipo X", "simil", "inspirado en": no se les dice "original"
+    t = str(nombre or '').lower()   # solo el nombre: la descripcion de un perfume original
+                                    # puede decir "inspirado en..." refiriendose al aroma
+    return bool(re.search(r'\b(tipo|s[ií]mil|r[ée]plica|inspirad[oa]s?|alternativ[oa]|clon)\b', t))
+
+def titulo_seo(nombre):
+    # Producto primero (es lo que busca la gente), despues precio + ciudad + tienda,
+    # sacando partes hasta que entre en ~70 caracteres.
+    n = nombre_seo(nombre)
+    for t in (f"{n} | Precio en Mar del Plata | Blinky MDQ",
+              f"{n} | Precio en Mar del Plata | Blinky",
+              f"{n} | Precio en Mar del Plata",
+              f"{n} | Mar del Plata | Blinky",
+              f"{n} | Mar del Plata",
+              f"{n} | Blinky MDQ"):
+        if len(t) <= 70: return t
+    return f"{n} | Blinky MDQ"
+
+def desc_seo(nombre, precio, instock, desc_raw):
+    # Descripcion para Google (~155 caracteres): gancho comercial primero,
+    # despues un pedacito del texto del producto (sin repetir el nombre).
+    n = nombre_seo(nombre)
+    orig = '' if es_alternativo(nombre, desc_raw) else 'Producto original, '
+    cola = (f"{orig}envíos a todo el país y retiro en Mar del Plata.")
+    cola = cola[0].upper() + cola[1:]
+    if instock and precio:
+        base = f"{n} a {precio}. {cola}"
+    else:
+        base = f"{n}: consultá disponibilidad. {cola}"
+    extra = desc_raw or ''
+    for cand in (str(nombre or ''), n):          # saca el nombre repetido al inicio
+        if cand and extra.lower().startswith(cand.lower()):
+            extra = extra[len(cand):].lstrip(' .,:-')
+            break
+    if len(base) > 155:
+        return _cortar(base, 155)
+    if extra and len(base) + 1 + 25 <= 155:      # solo si entra algo que valga la pena
+        return base + ' ' + _cortar(extra, 155 - len(base) - 1)
+    return base
+
 def strip_html(s):
     # Convierte la descripción (que viene con HTML) en texto plano para meta/JSON-LD
     s = str(s or '')
@@ -135,13 +191,11 @@ def main():
         instock = bool(p.get('stock')) and int(p.get('stock') or 0) > 0
         img = img_url(p.get('foto')) or f"{SITE}/blinkysinfondo.png"
         desc_raw = strip_html(p.get('descripcion') or '')
-        meta_desc = (desc_raw[:155] if desc_raw else
-                     f"Compra {nombre} en Blinky MDQ. {(precio + '. ') if precio else ''}"
-                     f"Envios a todo el pais y retiro en Mar del Plata.")[:160]
+        meta_desc = desc_seo(nombre, precio, instock, desc_raw)
         sg = slug(nombre); fname = f"{sg}-{cod}.html"
         if fname in seen: fname = f"{sg}-{cod}-x.html"
         seen.add(fname)
-        canonical = f"{SITE}/p/{fname}"; titulo = f"{nombre} - Blinky MDQ"
+        canonical = f"{SITE}/p/{fname}"; titulo = titulo_seo(nombre)
 
         ld = {"@context": "https://schema.org/", "@type": "Product", "name": nombre,
               "image": [img], "description": (desc_raw or nombre), "sku": cod, "mpn": cod}
