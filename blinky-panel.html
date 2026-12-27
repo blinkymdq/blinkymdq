@@ -1948,7 +1948,7 @@ function dibujarDonut(pMino,pMayo) {
 }
 
 // ── CAJAS ──────────────────────────────────────
-function hoyStr() { return new Date().toISOString().slice(0,10); }
+function hoyStr() { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function resetFechas() {
   document.getElementById('caja-desde').value=hoyStr();
   document.getElementById('caja-hasta').value=hoyStr();

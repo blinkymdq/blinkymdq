@@ -325,9 +325,10 @@ async function cargar(){
     if(nums.length){
       const { data:items } = await supa.from('pedido_items').select('*').in('numero_pedido', nums);
       (items||[]).forEach(it=>{ (_itemsMap[it.numero_pedido]=_itemsMap[it.numero_pedido]||[]).push(it); });
-      const { data:pgs } = await supa.from('pagos').select('*').in('numero_pedido', nums).order('created_at',{ascending:false});
-      pagos = pgs || [];
-    } else { pagos = []; }
+    }
+    // Pagos a nivel CUENTA: por user_id (incluye los pagos a cuenta que no están atados a un pedido)
+    const { data:pgs } = await supa.from('pagos').select('*').eq('user_id', uid).order('created_at',{ascending:false});
+    pagos = pgs || [];
     itemsPorPedido = _itemsMap;
 
     const { data:cups } = await supa.from('cupones').select('*').eq('user_id', uid).order('created_at',{ascending:false});
@@ -429,11 +430,30 @@ async function guardarDatos(){
 
 function renderCompras(){
   if(!pedidos.length){ document.getElementById('panel').innerHTML = `<h2>Mis compras</h2><div class="empty"><div class="ic">🛍️</div><p>Todavía no tenés compras registradas.</p></div>`; return; }
+  // Los pagos se manejan a nivel CUENTA (no por pedido): repartimos el crédito entre los
+  // pedidos no cancelados, del más viejo al más nuevo, para mostrar cuánto queda de cada uno.
+  const creditoTotal = (pagos||[]).reduce((s,p)=>s+Number(p.monto||0),0);
+  let credito = creditoTotal;
+  const pagMap = {};
+  pedidos.slice().sort((a,b)=> new Date(a.created_at)-new Date(b.created_at)).forEach(p=>{
+    if((p.estado||'')==='cancelado'){ pagMap[p.numero_pedido]=0; return; }
+    const t = Number(p.total||0);
+    const ap = Math.min(t, Math.max(0, credito));
+    pagMap[p.numero_pedido] = ap; credito -= ap;
+  });
+  const totalComprado = pedidos.filter(p=>(p.estado||'')!=='cancelado').reduce((s,p)=>s+Number(p.total||0),0);
+  const saldoCuenta = Math.max(0, totalComprado - creditoTotal);
+  const resumen = `<div class="resumen" style="margin-bottom:0.8rem;">
+      <div class="res-card"><div class="lbl">Total comprado</div><div class="val">${fmt(totalComprado)}</div></div>
+      <div class="res-card"><div class="lbl">Total pagado</div><div class="val" style="color:var(--green);">${fmt(creditoTotal)}</div></div>
+      <div class="res-card"><div class="lbl">${saldoCuenta>0?'Saldo a pagar':'Saldo'}</div><div class="val" style="color:${saldoCuenta>0?'var(--red)':'var(--green)'};">${saldoCuenta>0?fmt(saldoCuenta):'Al día ✓'}</div></div>
+    </div>`;
   const html = pedidos.map(p=>{
     const total = Number(p.total||0);
-    const pagado = Number(p.monto_pagado||0);
-    const debe = Math.max(0, total - pagado);
-    const estaPago = debe <= 0 && total > 0;
+    const cancelado = (p.estado||'')==='cancelado';
+    const pagado = pagMap[p.numero_pedido]||0;
+    const debe = cancelado ? 0 : Math.max(0, total - pagado);
+    const estaPago = !cancelado && debe <= 0 && total > 0;
     const its = itemsPorPedido[p.numero_pedido] || [];
     const itsHtml = its.map(i=>`<div class="l"><span>${esc(i.producto)} × ${i.cantidad}</span><span>${fmt(i.subtotal)}</span></div>`).join('') || '<div class="l" style="color:var(--text3);">Sin detalle de productos</div>';
     return `<div class="item">
@@ -441,7 +461,7 @@ function renderCompras(){
         <div><span class="item-num">${esc(p.numero_pedido)}</span> <span class="item-fecha">· ${fechaCorta(p.created_at)}</span></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <span class="badge b-${p.estado||'pendiente'}">${estadoLabel(p.estado)}</span>
-          <span class="badge ${estaPago?'b-pago':'b-debe'}">${estaPago?'Pagado':'Debe '+fmt(debe)}</span>
+          ${cancelado?'':`<span class="badge ${estaPago?'b-pago':'b-debe'}">${estaPago?'Pagado':'Debe '+fmt(debe)}</span>`}
         </div>
       </div>
       <div class="item-prods">${itsHtml}</div>
@@ -452,7 +472,7 @@ function renderCompras(){
       </div>
     </div>`;
   }).join('');
-  document.getElementById('panel').innerHTML = `<h2>Mis compras</h2><p class="sub">Historial de tus pedidos y su estado.</p>${html}`;
+  document.getElementById('panel').innerHTML = `<h2>Mis compras</h2><p class="sub">Historial de tus pedidos y su estado.</p>${resumen}${html}`;
 }
 
 function renderPagos(){
@@ -462,7 +482,7 @@ function renderPagos(){
     const neg = (p.forma_pago==='descuento');
     return `<div class="item">
       <div class="item-top">
-        <div><b>${formaLbl[p.forma_pago]||p.forma_pago||'Pago'}</b> <span class="item-fecha">· pedido ${esc(p.numero_pedido)} · ${fechaHora(p.created_at)}</span></div>
+        <div><b>${formaLbl[p.forma_pago]||p.forma_pago||'Pago'}</b> <span class="item-fecha">· ${p.numero_pedido?('pedido '+esc(p.numero_pedido)):'a cuenta'} · ${fechaHora(p.created_at)}</span></div>
         <div style="font-weight:900;color:${neg?'var(--yellow)':'var(--green)'};">${neg?'−':''}${fmt(p.monto)}</div>
       </div>
       ${p.descripcion?`<div class="item-prods" style="border-top:none;padding-top:4px;">${esc(p.descripcion)}</div>`:''}
