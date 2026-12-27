@@ -678,6 +678,8 @@ header { background:var(--surface);border-bottom:1px solid var(--border);padding
             <input id="fc-pgp-desc" type="text" placeholder="Descripción (opcional)" style="width:100%;margin-top:0.5rem;">
             <div style="font-size:0.72rem;color:var(--text3);margin-top:4px;">Se asigna al pedido elegido y baja su saldo. Cuando el pedido queda pago, se puede enviar. Si se paga de más, el excedente queda como saldo a favor.</div>
           </div>
+          <div class="fc-section-title">Resumen de cuenta corriente</div>
+          <div id="fc-cuenta-corriente"><div class="loading-txt">Cargando...</div></div>
           <div class="fc-section-title">Saldo pendiente de pago</div>
           <div id="fc-pendiente-lista"><div class="loading-txt">Cargando...</div></div>
           <div class="fc-section-title">Pagos aplicados a pedidos</div>
@@ -3363,10 +3365,10 @@ function switchFichaTab(tab) {
   });
   if(tab==='saldo') cargarSaldoFavorFicha();
   if(tab==='pagos'){
-    const esMayorista = (clienteActual?.rol||'') === 'mayorista';
-    const gEl = document.getElementById('fc-pg-general');   if(gEl) gEl.style.display = esMayorista ? 'block' : 'none';
-    const pEl = document.getElementById('fc-pg-porpedido'); if(pEl) pEl.style.display = esMayorista ? 'none' : 'block';
-    if(!esMayorista) llenarPedidosPorPagar();
+    // Pagos siempre a cuenta (para todos). Ya no se asignan a un pedido puntual.
+    const gEl = document.getElementById('fc-pg-general');   if(gEl) gEl.style.display = 'block';
+    const pEl = document.getElementById('fc-pg-porpedido'); if(pEl) pEl.style.display = 'none';
+    if(false) llenarPedidosPorPagar();
     cargarPendienteCliente(); cargarPagosCliente();
   }
   if(tab==='movimientos') cargarMovimientosCliente();
@@ -3534,6 +3536,7 @@ async function actualizarBadgePendienteFicha(){
 
 async function cargarPendienteCliente(){
   if(!clienteActual) return;
+  cargarCuentaCorriente();
   const cont = document.getElementById('fc-pendiente-lista');
   cont.innerHTML = '<div class="loading-txt">Cargando...</div>';
   const fEl = document.getElementById('fc-pg-fecha'); if(fEl && !fEl.value) fEl.value = hoyStr();
@@ -3573,6 +3576,59 @@ async function cargarPendienteCliente(){
     }
     cont.innerHTML = html;
   } catch(e){ cont.innerHTML = '<div style="color:var(--text3);font-size:0.82rem;">Error al cargar el saldo pendiente.</div>'; }
+}
+
+// Resumen de cuenta corriente: pedidos (suman) y pagos (restan) en una sola tabla con saldo acumulado
+async function cargarCuentaCorriente(){
+  if(!clienteActual) return;
+  const cont = document.getElementById('fc-cuenta-corriente'); if(!cont) return;
+  cont.innerHTML = '<div class="loading-txt">Cargando...</div>';
+  try {
+    const conds = [`user_id.eq.${clienteActual.id}`];
+    if(clienteActual.email) conds.push(`email.eq.${encodeURIComponent(clienteActual.email)}`);
+    const peds = await (await fetch(`${SUPA_URL}/rest/v1/pedidos?or=(${conds.join(',')})&select=numero_pedido,total,estado,created_at&order=created_at.asc`, {headers:hdrs})).json();
+    const pedidos = (peds||[]).filter(p=>(p.estado||'').toLowerCase()!=='cancelado');
+    const nums = [...new Set(pedidos.map(p=>p.numero_pedido).filter(Boolean))];
+    // Pagos: a cuenta (por user_id) + asignados a pedidos (por numero_pedido). Se deduplica por id.
+    const porUser = await (await fetch(`${SUPA_URL}/rest/v1/pagos?user_id=eq.${clienteActual.id}&select=id,monto,forma_pago,descripcion,created_at,numero_recibo,numero_pedido&order=created_at.asc`, {headers:hdrs})).json();
+    let pagos = Array.isArray(porUser)?porUser.slice():[];
+    if(nums.length){
+      const porPed = await (await fetch(`${SUPA_URL}/rest/v1/pagos?numero_pedido=in.(${nums.map(encodeURIComponent).join(',')})&select=id,monto,forma_pago,descripcion,created_at,numero_recibo,numero_pedido&order=created_at.asc`, {headers:hdrs})).json();
+      const seen = new Set(pagos.map(p=>p.id));
+      (porPed||[]).forEach(p=>{ if(!seen.has(p.id)){ pagos.push(p); seen.add(p.id); } });
+    }
+    const ev = [];
+    pedidos.forEach(p=> ev.push({ f:p.created_at, tipo:'pedido', concepto:`Pedido ${p.numero_pedido||''}`.trim(), monto:Number(p.total||0) }));
+    pagos.forEach(p=> ev.push({ f:p.created_at, tipo:'pago', concepto:`Pago${p.numero_recibo?(' '+p.numero_recibo):''} · ${formaLabel(p.forma_pago)}`, monto:-Number(p.monto||0) }));
+    if(!ev.length){ cont.innerHTML = '<div style="color:var(--text3);font-size:0.82rem;">Sin movimientos.</div>'; return; }
+    ev.sort((a,b)=> (new Date(a.f)-new Date(b.f)) || (a.tipo==='pedido'?-1:1));
+    let saldo = 0;
+    const filas = ev.map(e=>{
+      saldo += e.monto;
+      const f = new Date(e.f).toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',year:'numeric'});
+      const esPedido = e.tipo==='pedido';
+      const montoTxt = (esPedido?'+ $':'− $') + Math.abs(e.monto).toLocaleString('es-AR');
+      const saldoCol = saldo>0?'var(--red)':(saldo<0?'var(--green)':'var(--text)');
+      const saldoTxt = saldo<0 ? ('$'+Math.abs(saldo).toLocaleString('es-AR')+' a favor') : ('$'+saldo.toLocaleString('es-AR'));
+      return `<tr>
+        <td style="padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap;">${f}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid var(--border);">${esc(e.concepto)}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;font-weight:700;color:${esPedido?'var(--text)':'var(--green)'};">${montoTxt}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;font-weight:900;color:${saldoCol};">${saldoTxt}</td>
+      </tr>`;
+    }).join('');
+    const saldoFinalTxt = saldo>0 ? `<span style="color:var(--red);">$${saldo.toLocaleString('es-AR')}</span>`
+      : (saldo<0 ? `<span style="color:var(--green);">$${Math.abs(saldo).toLocaleString('es-AR')} a favor</span>`
+      : `<span style="color:var(--green);">Al día ✓</span>`);
+    cont.innerHTML = `<div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:0.82rem;">
+        <thead><tr style="color:var(--text3);font-size:0.68rem;text-transform:uppercase;letter-spacing:.5px;text-align:left;">
+          <th style="padding:6px 8px;">Fecha</th><th style="padding:6px 8px;">Concepto</th>
+          <th style="padding:6px 8px;text-align:right;">Monto</th><th style="padding:6px 8px;text-align:right;">Saldo</th>
+        </tr></thead><tbody>${filas}</tbody>
+      </table></div>
+      <div style="text-align:right;font-weight:900;margin-top:0.6rem;font-size:1.05rem;">Saldo actual: ${saldoFinalTxt}</div>`;
+  } catch(e){ cont.innerHTML = '<div style="color:var(--text3);font-size:0.82rem;">Error al cargar la cuenta corriente.</div>'; }
 }
 
 async function registrarPagoGeneral(){
