@@ -1343,6 +1343,95 @@ function filtrarTabla() {
 
 // ══ Quién tiene la mercadería (vendedores con unidades del producto) ══
 function cerrarModalQuien(){ document.getElementById('modal-quien').style.display = 'none'; }
+
+function cerrarModalTraza(){ document.getElementById('modal-traza').style.display = 'none'; }
+function _tzFecha(d){ try{ return new Date(d).toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',year:'numeric'}); }catch(e){ return ''; } }
+function _tzMoney(n){ return '$'+Math.round(Number(n)||0).toLocaleString('es-AR'); }
+async function verTrazabilidad(codigo){
+  const p = todosLosProductos.find(x=>String(x.codigo)===String(codigo));
+  const stock = p?Number(p.stock||0):0;
+  document.getElementById('traza-prod').textContent = (p?p.nombre:'') + ' · Cód. ' + codigo + ' · Stock actual: ' + stock;
+  const body = document.getElementById('traza-body');
+  body.innerHTML = '<div class="loading-txt">Cargando...</div>';
+  document.getElementById('modal-traza').style.display = 'flex';
+  try{
+    const cod = encodeURIComponent(codigo);
+    const [compraItems, pedItems, movs, entregas] = await Promise.all([
+      fetch(`${SUPA_URL}/rest/v1/compra_items?codigo=eq.${cod}&select=cantidad,costo_unitario,costo_final,compras(numero_compra,created_at,anulada)`,{headers:hdrs}).then(r=>r.json()).catch(()=>[]),
+      fetch(`${SUPA_URL}/rest/v1/pedido_items?codigo=eq.${cod}&select=numero_pedido,cantidad,precio_unitario`,{headers:hdrs}).then(r=>r.json()).catch(()=>[]),
+      fetch(`${SUPA_URL}/rest/v1/movimientos_vendedor?codigo=eq.${cod}&select=tipo,cantidad,numero_pedido,created_at,usuario_id&order=created_at.asc`,{headers:hdrs}).then(r=>r.json()).catch(()=>[]),
+      fetch(`${SUPA_URL}/rest/v1/entregas_vendedor?codigo=eq.${cod}&select=entregado,vendido,devuelto,usuario_id`,{headers:hdrs}).then(r=>r.json()).catch(()=>[])
+    ]);
+    const nums = [...new Set((pedItems||[]).map(i=>i.numero_pedido).filter(Boolean))];
+    let pedMap = {};
+    if(nums.length){
+      const peds = await fetch(`${SUPA_URL}/rest/v1/pedidos?numero_pedido=in.(${nums.map(encodeURIComponent).join(',')})&select=numero_pedido,estado,nombre,created_at`,{headers:hdrs}).then(r=>r.json()).catch(()=>[]);
+      (peds||[]).forEach(pp=>{ pedMap[pp.numero_pedido]=pp; });
+    }
+    const uids = [...new Set([...(movs||[]).map(m=>m.usuario_id), ...(entregas||[]).map(e=>e.usuario_id)].filter(Boolean))];
+    let uMap = {};
+    if(uids.length){
+      const us = await fetch(`${SUPA_URL}/rest/v1/usuarios?id=in.(${uids.map(encodeURIComponent).join(',')})&select=id,nombre,numero_usuario`,{headers:hdrs}).then(r=>r.json()).catch(()=>[]);
+      (us||[]).forEach(u=>{ uMap[u.id]=u; });
+    }
+    // Pedidos cancelados no cuentan como venta
+    const pedVivo = (num)=> { const pd=pedMap[num]; return pd && (pd.estado||'').toLowerCase()!=='cancelado'; };
+    // Eventos
+    const ev = [];
+    (compraItems||[]).forEach(ci=>{
+      if(ci.compras && ci.compras.anulada) return;
+      ev.push({ f: ci.compras?ci.compras.created_at:null, txt:`🛒 Compra ${ci.compras?ci.compras.numero_compra:''}`.trim(),
+        detalle:`costo ${ci.costo_final?_tzMoney(ci.costo_final):(ci.costo_unitario!=null?('u$s '+ci.costo_unitario):'—')} c/u`, u:'+'+ci.cantidad, col:'var(--green)' });
+    });
+    (pedItems||[]).forEach(pi=>{
+      const pd=pedMap[pi.numero_pedido]||{}; const cancel=(pd.estado||'').toLowerCase()==='cancelado';
+      ev.push({ f: pd.created_at||null, txt:`🧾 Venta ${pi.numero_pedido||''}${cancel?' (cancelado)':''} · ${pd.nombre||''}`,
+        detalle:`${_tzMoney(pi.precio_unitario)}${pd.estado?(' · '+pd.estado):''}`, u:(cancel?'':'−'+pi.cantidad), col:cancel?'var(--text3)':'var(--red)' });
+    });
+    // De vendedores mostramos SOLO entregas y devoluciones (la 'venta' ya está en pedido_items)
+    (movs||[]).forEach(m=>{
+      if(m.tipo==='venta') return;
+      const u=uMap[m.usuario_id]||{}; const lbl = m.tipo==='entrega'?'📦 Entrega a vendedor':(m.tipo==='devolucion'?'↩ Devolución de vendedor':m.tipo);
+      ev.push({ f:m.created_at, txt:`${lbl} · ${u.nombre||'—'}`, detalle:`${m.cantidad} u.${m.numero_pedido?(' · '+m.numero_pedido):''}`, u:'', col:'var(--violet-light)' });
+    });
+    ev.sort((a,b)=> new Date(a.f||0)-new Date(b.f||0));
+    // Totales
+    const comprado = (compraItems||[]).filter(ci=>!(ci.compras&&ci.compras.anulada)).reduce((s,ci)=>s+Number(ci.cantidad||0),0);
+    const vendido = (pedItems||[]).filter(pi=>pedVivo(pi.numero_pedido) || !pedMap[pi.numero_pedido]).reduce((s,pi)=>s+Number(pi.cantidad||0),0);
+    const facturado = (pedItems||[]).filter(pi=>pedVivo(pi.numero_pedido) || !pedMap[pi.numero_pedido]).reduce((s,pi)=>s+Number(pi.cantidad||0)*Number(pi.precio_unitario||0),0);
+    const pendVend = (entregas||[]).reduce((s,e)=>s+Math.max(0,Number(e.entregado||0)-Number(e.vendido||0)-Number(e.devuelto||0)),0);
+    const card=(lbl,val,col)=>`<div style="flex:1;min-width:80px;background:var(--surface2);border-radius:10px;padding:0.5rem 0.7rem;"><div style="font-size:0.64rem;color:var(--text3);text-transform:uppercase;letter-spacing:.4px;">${lbl}</div><div style="font-weight:900;${col?`color:${col};`:''}">${val}</div></div>`;
+    let html = `<div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.7rem;">
+      ${card('Comprado',comprado+' u.','var(--green)')}
+      ${card('Vendido',vendido+' u.','var(--red)')}
+      ${card('Stock',stock+' u.','')}
+      ${card('En vendedores',pendVend+' u.','var(--violet-light)')}
+    </div>
+    <div style="font-size:0.78rem;color:var(--text2);margin-bottom:0.6rem;">Total facturado: <b style="color:var(--text);">${_tzMoney(facturado)}</b></div>`;
+    if(vendido>comprado){
+      html += `<div style="background:rgba(234,179,8,0.12);border:1px solid #eab308;border-radius:10px;padding:0.5rem 0.7rem;font-size:0.75rem;color:#a16207;margin-bottom:0.8rem;">⚠️ Se vendieron ${vendido-comprado} u. más de las compradas registradas. Hubo stock inicial sin cargar como compra; verificá que el stock del sistema (${stock}) coincida con el físico.</div>`;
+    }
+    if(!ev.length){ html += '<div style="color:var(--text3);font-size:0.8rem;">Sin movimientos registrados para este producto.</div>'; }
+    else {
+      html += `<table style="width:100%;border-collapse:collapse;font-size:0.8rem;">
+        <thead><tr style="color:var(--violet-light);font-size:0.64rem;text-transform:uppercase;letter-spacing:.4px;text-align:left;">
+          <th style="padding:5px 6px;">Fecha</th><th style="padding:5px 6px;">Evento</th><th style="padding:5px 6px;">Detalle</th><th style="padding:5px 6px;text-align:right;">U.</th>
+        </tr></thead><tbody>` +
+        ev.map(e=>`<tr>
+          <td style="padding:5px 6px;border-bottom:1px solid var(--border);white-space:nowrap;">${e.f?_tzFecha(e.f):'—'}</td>
+          <td style="padding:5px 6px;border-bottom:1px solid var(--border);color:${e.col};font-weight:600;">${e.txt}</td>
+          <td style="padding:5px 6px;border-bottom:1px solid var(--border);color:var(--text2);">${e.detalle}</td>
+          <td style="padding:5px 6px;border-bottom:1px solid var(--border);text-align:right;font-weight:800;white-space:nowrap;color:${(e.u||'').startsWith('+')?'var(--green)':((e.u||'').startsWith('−')?'var(--red)':'var(--text3)')};">${e.u||''}</td>
+        </tr>`).join('') + `</tbody></table>`;
+    }
+    const cons = (entregas||[]).map(e=>({u:uMap[e.usuario_id]||{}, pend:Number(e.entregado||0)-Number(e.vendido||0)-Number(e.devuelto||0)})).filter(x=>x.pend>0);
+    if(cons.length){
+      html += `<div style="margin-top:0.8rem;"><div style="font-size:0.68rem;color:var(--violet-light);text-transform:uppercase;font-weight:700;margin-bottom:0.3rem;">En consignación ahora</div>` +
+        cons.map(c=>`<div style="font-size:0.76rem;color:var(--text2);">• ${c.u.nombre||'—'}: <b>${c.pend} u.</b></div>`).join('') + `</div>`;
+    }
+    body.innerHTML = html;
+  }catch(e){ body.innerHTML = '<div style="color:var(--text3);font-size:0.82rem;">Error al cargar la trazabilidad.</div>'; }
+}
 async function verQuienTiene(codigo) {
   const p = todosLosProductos.find(x => String(x.codigo) === String(codigo));
   document.getElementById('quien-prod').textContent = (p ? p.nombre : '') + ' · Cód. ' + codigo + (p ? (' · Stock total: ' + (p.stock || 0)) : '');
@@ -1578,6 +1667,7 @@ function renderTabla(prods) {
             <td><div style="display:flex;flex-direction:column;gap:4px;align-items:stretch;">
               <button onclick="agregarSimilar('${p.codigo}')" title="Agregar un producto similar (copia los datos, menos la foto)" style="background:none;border:1px solid var(--green);border-radius:6px;color:var(--green);font-size:0.95rem;font-weight:800;line-height:1;padding:4px 8px;cursor:pointer;">+</button>
               <button onclick="verQuienTiene('${p.codigo}')" title="Ver qué vendedores tienen esta mercadería" style="background:none;border:1px solid var(--violet);border-radius:6px;color:var(--violet-light);font-size:0.8rem;line-height:1;padding:4px 8px;cursor:pointer;">👁</button>
+              <button onclick="verTrazabilidad('${p.codigo}')" title="Trazabilidad: de la compra a la venta" style="background:none;border:1px solid var(--cyan,#0891b2);border-radius:6px;color:var(--cyan,#22d3ee);font-size:0.8rem;line-height:1;padding:4px 8px;cursor:pointer;">📍</button>
               <button onclick="eliminarProducto('${p.codigo}')" style="background:none;border:1px solid var(--red);border-radius:6px;color:var(--red);font-size:0.7rem;padding:4px 8px;cursor:pointer;">🗑</button>
             </div></td>
           </tr>`;
@@ -1725,6 +1815,19 @@ function toast(msg, tipo) {
       <button onclick="cerrarModalQuien()" style="background:none;border:none;color:var(--text3);font-size:1.3rem;cursor:pointer;line-height:1;">×</button>
     </div>
     <div id="quien-body"><div class="loading-txt">Cargando...</div></div>
+  </div>
+</div>
+
+<div id="modal-traza" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:200;align-items:center;justify-content:center;padding:1rem;" onclick="if(event.target===this)cerrarModalTraza()">
+  <div style="background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:1.4rem;width:100%;max-width:620px;max-height:88vh;overflow-y:auto;">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:1rem;">
+      <div>
+        <h3 style="margin:0;font-size:1.02rem;color:var(--text);">📍 Trazabilidad — de la compra a la venta</h3>
+        <div id="traza-prod" style="font-size:0.78rem;color:var(--text3);margin-top:2px;"></div>
+      </div>
+      <button onclick="cerrarModalTraza()" style="background:none;border:none;color:var(--text3);font-size:1.3rem;cursor:pointer;line-height:1;">×</button>
+    </div>
+    <div id="traza-body"><div class="loading-txt">Cargando...</div></div>
   </div>
 </div>
 
