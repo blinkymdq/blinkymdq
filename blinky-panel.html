@@ -4343,6 +4343,16 @@ async function cargarVendedores() {
 
 function prodVend(codigo){ return (vendProductos||[]).find(p=>p.codigo===codigo); }
 function fotoVend(codigo){ const p=prodVend(codigo); const f=((p&&p.foto)||'').split(',')[0].trim(); return f?getImgUrl(f):''; }
+// Foto de la variante elegida (color); si no tiene, cae a la foto del producto
+function fotoVendVar(codigo, variante){
+  const p=prodVend(codigo);
+  if(p && variante && Array.isArray(p.variantes)){
+    const v=p.variantes.find(x=>x && x.nombre===variante);
+    const vf=(v&&v.foto)?String(v.foto).split(',')[0].trim():'';
+    if(vf) return getImgUrl(vf);
+  }
+  return fotoVend(codigo);
+}
 // Precio EN VIVO: misma fórmula que el editor de productos (costo × (1+imp_e%) × dólar × (1+ganancia%)).
 // Los productos en USD se recalculan con el dólar actual; los de pesos usan su costo final.
 // Si falta info de costo, cae al precio guardado.
@@ -4433,7 +4443,7 @@ function renderModalVendedor(id) {
   const filasHtml = filas.map(e=>{
     const pend = pendItem(e);
     const precio = precioVend(e.codigo, v.rol);
-    const img = fotoVend(e.codigo);
+    const img = fotoVendVar(e.codigo, e.variante);
     return `<div class="vmerc-card" data-buscar="${((e.producto||'')+' '+(e.variante||'')+' '+(e.codigo||'')).toLowerCase().replace(/"/g,'')}">
       ${e.codigo?`<a class="vmerc-img" href="${linkProductoCod(e.codigo, e.producto)}" target="_blank" rel="noopener" title="Ver en la web" style="cursor:pointer;">${img?`<img src="${img}" onerror="this.parentNode.style.opacity='0.25'">`:''}</a>`:`<div class="vmerc-img">${img?`<img src="${img}" onerror="this.parentNode.style.opacity='0.25'">`:''}</div>`}
       <div class="vmerc-body">
