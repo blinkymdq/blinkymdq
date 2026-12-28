@@ -682,8 +682,6 @@ header { background:var(--surface);border-bottom:1px solid var(--border);padding
           <div id="fc-cuenta-corriente"><div class="loading-txt">Cargando...</div></div>
           <div class="fc-section-title">Saldo pendiente de pago</div>
           <div id="fc-pendiente-lista"><div class="loading-txt">Cargando...</div></div>
-          <div class="fc-section-title">Pagos aplicados a pedidos</div>
-          <div id="fc-pagos-cliente-lista"><div class="loading-txt">Cargando...</div></div>
         </div>
 
         <!-- TAB MOVIMIENTOS (historial unificado) -->
@@ -3603,7 +3601,7 @@ async function cargarCuentaCorriente(){
     if(!ev.length){ cont.innerHTML = '<div style="color:var(--text3);font-size:0.82rem;">Sin movimientos.</div>'; return; }
     ev.sort((a,b)=> (new Date(a.f)-new Date(b.f)) || (a.tipo==='pedido'?-1:1));
     let saldo = 0;
-    const filas = ev.map(e=>{
+    const filasArr = ev.map(e=>{
       saldo += e.monto;
       const f = new Date(e.f).toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',year:'numeric'});
       const esPedido = e.tipo==='pedido';
@@ -3616,13 +3614,14 @@ async function cargarCuentaCorriente(){
         <td style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;font-weight:700;color:${esPedido?'var(--text)':'var(--green)'};">${montoTxt}</td>
         <td style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;font-weight:900;color:${saldoCol};">${saldoTxt}</td>
       </tr>`;
-    }).join('');
+    });
+    const filas = filasArr.reverse().join('');  // más nuevo arriba (el saldo se calculó cronológico)
     const saldoFinalTxt = saldo>0 ? `<span style="color:var(--red);">$${saldo.toLocaleString('es-AR')}</span>`
       : (saldo<0 ? `<span style="color:var(--green);">$${Math.abs(saldo).toLocaleString('es-AR')} a favor</span>`
       : `<span style="color:var(--green);">Al día ✓</span>`);
     cont.innerHTML = `<div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:0.82rem;">
-        <thead><tr style="color:var(--text3);font-size:0.68rem;text-transform:uppercase;letter-spacing:.5px;text-align:left;">
+        <thead><tr style="color:var(--violet-light);font-size:0.68rem;text-transform:uppercase;letter-spacing:.5px;text-align:left;">
           <th style="padding:6px 8px;">Fecha</th><th style="padding:6px 8px;">Concepto</th>
           <th style="padding:6px 8px;text-align:right;">Monto</th><th style="padding:6px 8px;text-align:right;">Saldo</th>
         </tr></thead><tbody>${filas}</tbody>
@@ -3705,6 +3704,7 @@ async function aplicarSaldoFavorCuenta(){
 async function cargarPagosCliente(){
   if(!clienteActual) return;
   const cont = document.getElementById('fc-pagos-cliente-lista');
+  if(!cont) return;
   cont.innerHTML = '<div class="loading-txt">Cargando...</div>';
   try {
     // Pedidos del cliente (por cuenta o por email)
