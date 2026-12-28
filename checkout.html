@@ -1128,8 +1128,8 @@
     <!-- MODAL ÉXITO -->
     <div id="modalExito" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.7);display:none;align-items:center;justify-content:center;padding:1rem;">
       <div style="background:white;border-radius:20px;padding:2rem 1.5rem;max-width:360px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,0.3);">
-        <div style="font-size:3rem;margin-bottom:1rem;">🎉</div>
-        <h2 style="font-size:1.3rem;font-weight:800;color:#1a1a2e;margin-bottom:0.75rem;">¡Pedido enviado con éxito!</h2>
+        <div id="exito-icono" style="font-size:3rem;margin-bottom:1rem;">🎉</div>
+        <h2 id="exito-titulo" style="font-size:1.3rem;font-weight:800;color:#1a1a2e;margin-bottom:0.75rem;">¡Pedido enviado con éxito!</h2>
         <p id="exito-msg" style="color:#555;font-size:0.95rem;line-height:1.5;margin-bottom:1.5rem;">En breve nos pondremos en contacto para coordinar la entrega.<br><br>¡Gracias por tu compra! 🛍️</p>
         <button onclick="cerrarModalExito()" style="background:#7c3aed;color:white;border:none;border-radius:12px;padding:0.85rem 2rem;font-size:1rem;font-weight:700;cursor:pointer;width:100%;">Volver a la tienda</button>
       </div>
@@ -3650,6 +3650,7 @@
 
             // ── Guardar pedido en Supabase ──────────────────────────────
             (async function() {
+                var _pedidoOk = false;
                 try {
                     var SUPA_URL = 'https://fcaytkwcypktvrmerexp.supabase.co';
                     var SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZjYXl0a3djeXBrdHZybWVyZXhwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE4MDU1OTYsImV4cCI6MjA5NzM4MTU5Nn0.7GiUl0o_B3dAnpE2x98sBqtC0eY9HoM6p67fOBghoJY';
@@ -3707,6 +3708,7 @@
                     var rpcData = await rpcRes.json();
                     if (!rpcRes.ok) { throw new Error('crear_pedido fallo: ' + JSON.stringify(rpcData)); }
                     var numeroPedido = (rpcData && rpcData.numero_pedido) ? rpcData.numero_pedido : '';
+                    _pedidoOk = !!numeroPedido;
                     console.log('Pedido creado:', numeroPedido);
 
                     // Actualizar perfil del usuario logueado
@@ -3727,12 +3729,28 @@
 
                 } catch(e) {
                     console.warn('Supabase: no se pudo guardar el pedido', e);
-                    window._enviandoPedido = false;
+                    _pedidoOk = false;
+                }
+                window._enviandoPedido = false;
+
+                var _ico = document.getElementById('exito-icono');
+                var _tit = document.getElementById('exito-titulo');
+                var _em  = document.getElementById('exito-msg');
+
+                if (!_pedidoOk) {
+                    // El pedido NO se guardó: avisamos y NO vaciamos el carrito (para que pueda reintentar)
+                    if (_ico) _ico.textContent = '⚠️';
+                    if (_tit) { _tit.textContent = 'No pudimos procesar tu pedido'; _tit.style.color = '#b91c1c'; }
+                    if (_em)  _em.innerHTML = 'Hubo un problema al registrar tu pedido y <b>no se confirmó</b>. Por favor probá de nuevo en un momento, o escribinos por WhatsApp y lo coordinamos. Tu carrito quedó guardado. 🛒';
+                    document.getElementById('modalExito').style.display = 'flex';
+                    document.body.style.overflow = 'hidden';
+                    return;
                 }
 
-                // Mostrar modal de éxito y vaciar carrito
+                // Pedido OK: vaciar carrito y mostrar éxito
                 vaciarCarrito();
-                var _em = document.getElementById('exito-msg');
+                if (_ico) _ico.textContent = '🎉';
+                if (_tit) { _tit.textContent = '¡Pedido enviado con éxito!'; _tit.style.color = '#1a1a2e'; }
                 if (_em) _em.innerHTML = 'Tu pedido ' + (numeroPedido ? '<b>' + numeroPedido + '</b> ' : '') + 'fue confirmado y enviado.<br><br>En breve nos ponemos en contacto para coordinar la entrega. ¡Gracias por tu compra! 🛍️';
                 document.getElementById('modalExito').style.display = 'flex';
                 document.body.style.overflow = 'hidden';
